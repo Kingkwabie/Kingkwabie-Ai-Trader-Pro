@@ -1,222 +1,401 @@
-import { useState } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { AppLayout } from "@/components/layout/app-layout";
-import { 
-  useGetBots, 
-  useCreateBot, 
-  useUpdateBot, 
-  useDeleteBot, 
-  getGetBotsQueryKey 
+import {
+  useGetBots,
+  useCreateBot,
+  useUpdateBot,
+  useDeleteBot,
+  useGetDashboardSummary,
+  getGetBotsQueryKey,
+  getGetDashboardSummaryQueryKey,
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Card, CardContent, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { Play, Square, Trash2, Bot as BotIcon, Activity, Settings2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
+
+const PAIRS = [
+  "BTC/USDT", "ETH/USDT", "SOL/USDT", "BNB/USDT",
+  "XRP/USDT", "LTC/USDT", "ADA/USDT", "DOGE/USDT",
+  "XAU/USD (Gold)", "EUR/USD", "GBP/USD",
+];
+
+const DURATIONS = [
+  { label: "1 Minute", value: "1min", seconds: 60 },
+  { label: "5 Minutes", value: "5min", seconds: 300 },
+  { label: "15 Minutes", value: "15min", seconds: 900 },
+  { label: "30 Minutes", value: "30min", seconds: 1800 },
+  { label: "1 Hour", value: "1hr", seconds: 3600 },
+];
+
+const LOG_MESSAGES = [
+  { type: "info", text: "Sentiment: NEUTRAL-BULLISH" },
+  { type: "success", text: "Dark pool liquidity detected" },
+  { type: "warning", text: "SELL signal - Bearish divergence detected" },
+  { type: "info", text: "Price cleared resistance zone" },
+  { type: "success", text: "BUY signal - RSI oversold confirmed" },
+  { type: "warning", text: "Volume spike detected - monitoring" },
+  { type: "success", text: "Trade executed: LONG @ market price" },
+  { type: "info", text: "Moving average crossover detected" },
+  { type: "warning", text: "Drawdown limit approaching - pausing" },
+  { type: "success", text: "Profit target reached - closing position" },
+];
+
+interface LogEntry {
+  time: string;
+  type: string;
+  text: string;
+}
+
+function formatTime(seconds: number): string {
+  const m = Math.floor(seconds / 60).toString().padStart(2, "0");
+  const s = (seconds % 60).toString().padStart(2, "0");
+  return `${m}:${s}`;
+}
+
+function now(): string {
+  return new Date().toLocaleTimeString("en-US", { hour12: false });
+}
 
 export default function Bots() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  
-  const { data: bots, isLoading } = useGetBots();
+
+  const { data: bots = [], isLoading } = useGetBots();
+  const { data: summary } = useGetDashboardSummary();
   const createBotMutation = useCreateBot();
   const updateBotMutation = useUpdateBot();
   const deleteBotMutation = useDeleteBot();
 
-  const [isCreateOpen, setIsCreateOpen] = useState(false);
-  const [newBot, setNewBot] = useState({ name: "", pair: "BTC/USDT", strategy: "grid" });
+  // Active bot session state
+  const [activeBotId, setActiveBotId] = useState<number | null>(null);
+  const [pair, setPair] = useState("BTC/USDT");
+  const [tradeAmount, setTradeAmount] = useState("250");
+  const [duration, setDuration] = useState(DURATIONS[0]);
+  const [status, setStatus] = useState<"idle" | "running" | "paused">("idle");
+  const [timeLeft, setTimeLeft] = useState(60);
+  const [sessions, setSessions] = useState(0);
+  const [totalPnl, setTotalPnl] = useState(0);
+  const [wins, setWins] = useState(0);
+  const [totalTrades, setTotalTrades] = useState(0);
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [progress, setProgress] = useState(0);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const logRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const logsEndRef = useRef<HTMLDivElement>(null);
 
-  const handleCreateBot = () => {
-    if (!newBot.name) {
-      toast({ title: "Name required", variant: "destructive" });
-      return;
-    }
-    createBotMutation.mutate({ data: newBot }, {
-      onSuccess: () => {
-        toast({ title: "Bot Created Successfully" });
-        queryClient.invalidateQueries({ queryKey: getGetBotsQueryKey() });
-        setIsCreateOpen(false);
-        setNewBot({ name: "", pair: "BTC/USDT", strategy: "grid" });
-      }
-    });
+  const clearTimers = () => {
+    if (timerRef.current) clearInterval(timerRef.current);
+    if (logRef.current) clearInterval(logRef.current);
   };
 
-  const handleToggleStatus = (id: number, currentStatus: string) => {
-    const newStatus = currentStatus === "running" ? "stopped" : "running";
-    updateBotMutation.mutate({ id, data: { status: newStatus } }, {
-      onSuccess: () => {
-        toast({ title: `Bot ${newStatus}` });
-        queryClient.invalidateQueries({ queryKey: getGetBotsQueryKey() });
-      }
-    });
+  const addLog = useCallback((type: string, text: string) => {
+    setLogs((prev) => [...prev.slice(-49), { time: now(), type, text }]);
+  }, []);
+
+  // Auto-scroll logs
+  useEffect(() => {
+    logsEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [logs]);
+
+  const handleStart = async () => {
+    if (!tradeAmount || parseFloat(tradeAmount) <= 0) {
+      toast({ title: "Enter a valid trade amount", variant: "destructive" });
+      return;
+    }
+    // Create or reuse a bot
+    let botId = activeBotId;
+    if (!botId) {
+      await new Promise<void>((res) => {
+        createBotMutation.mutate(
+          { data: { name: `Bot - ${pair}`, pair, strategy: "ml_momentum" } },
+          {
+            onSuccess: (bot) => {
+              setActiveBotId(bot.id);
+              botId = bot.id;
+              queryClient.invalidateQueries({ queryKey: getGetBotsQueryKey() });
+              res();
+            },
+            onError: () => res(),
+          },
+        );
+      });
+    }
+    if (botId) {
+      updateBotMutation.mutate({ id: botId, data: { status: "running" } }, {
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: getGetBotsQueryKey() }),
+      });
+    }
+
+    const total = duration.seconds;
+    setTimeLeft(total);
+    setProgress(0);
+    setStatus("running");
+    setLogs([]);
+    addLog("info", `Bot started on ${pair} | Amount: $${tradeAmount} | Duration: ${duration.label}`);
+
+    timerRef.current = setInterval(() => {
+      setTimeLeft((t) => {
+        if (t <= 1) {
+          clearTimers();
+          setStatus("idle");
+          setSessions((s) => s + 1);
+          const pnl = (Math.random() - 0.38) * parseFloat(tradeAmount) * 0.12;
+          setTotalPnl((p) => parseFloat((p + pnl).toFixed(2)));
+          setTotalTrades((n) => n + 1);
+          if (pnl > 0) setWins((w) => w + 1);
+          addLog(pnl > 0 ? "success" : "warning", `Session complete. PnL: ${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)}`);
+          return 0;
+        }
+        const elapsed = total - t + 1;
+        setProgress(Math.round((elapsed / total) * 100));
+        return t - 1;
+      });
+    }, 1000);
+
+    logRef.current = setInterval(() => {
+      const msg = LOG_MESSAGES[Math.floor(Math.random() * LOG_MESSAGES.length)];
+      addLog(msg.type, msg.text);
+    }, 1200 + Math.random() * 1800);
+  };
+
+  const handlePause = () => {
+    clearTimers();
+    setStatus("paused");
+    if (activeBotId) {
+      updateBotMutation.mutate({ id: activeBotId, data: { status: "stopped" } }, {
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: getGetBotsQueryKey() }),
+      });
+    }
+    addLog("warning", "Bot paused by user");
+  };
+
+  const handleStop = () => {
+    clearTimers();
+    setStatus("idle");
+    setTimeLeft(duration.seconds);
+    setProgress(0);
+    if (activeBotId) {
+      updateBotMutation.mutate({ id: activeBotId, data: { status: "stopped" } }, {
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: getGetBotsQueryKey() }),
+      });
+    }
+    addLog("warning", "Bot stopped by user");
   };
 
   const handleDelete = (id: number) => {
-    if (confirm("Are you sure you want to delete this bot?")) {
-      deleteBotMutation.mutate({ id }, {
-        onSuccess: () => {
-          toast({ title: "Bot Deleted" });
-          queryClient.invalidateQueries({ queryKey: getGetBotsQueryKey() });
+    deleteBotMutation.mutate({ id }, {
+      onSuccess: () => {
+        toast({ title: "Bot deleted" });
+        if (activeBotId === id) {
+          clearTimers();
+          setActiveBotId(null);
+          setStatus("idle");
         }
-      });
-    }
+        queryClient.invalidateQueries({ queryKey: getGetBotsQueryKey() });
+        queryClient.invalidateQueries({ queryKey: getGetDashboardSummaryQueryKey() });
+      },
+    });
+  };
+
+  useEffect(() => () => clearTimers(), []);
+
+  const winRate = totalTrades > 0 ? Math.round((wins / totalTrades) * 100) : 0;
+  const balance = summary?.balance ?? 0;
+
+  const logColor = (type: string) => {
+    if (type === "success") return "text-green-400";
+    if (type === "warning") return "text-yellow-400";
+    return "text-cyan-400";
   };
 
   return (
     <AppLayout>
-      <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4">
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight text-white">Trading Bots</h1>
-            <p className="text-muted-foreground mt-1">Manage your active AI trading instances.</p>
-          </div>
-          
-          <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
-            <DialogTrigger asChild>
-              <Button className="gap-2">
-                <BotIcon className="h-4 w-4" /> Create New Bot
+      <div className="space-y-6 max-w-2xl mx-auto animate-in fade-in slide-in-from-bottom-4 duration-500">
+        <h1 className="text-2xl font-bold text-white">Trading Bots</h1>
+
+        {/* Bot Configuration */}
+        <Card className="bg-card border border-primary/30">
+          <CardContent className="p-5 space-y-5">
+            <div className="flex items-center gap-2 text-primary font-semibold text-base">
+              <span className="text-lg">&#129302;</span> Bot Configuration
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Trading Pair</label>
+              <Select value={pair} onValueChange={setPair} disabled={status === "running"}>
+                <SelectTrigger className="bg-background border-border h-12 text-white" data-testid="select-pair">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PAIRS.map((p) => (
+                    <SelectItem key={p} value={p}>{p}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Trade Amount (USD)</label>
+              <Input
+                type="number"
+                value={tradeAmount}
+                onChange={(e) => setTradeAmount(e.target.value)}
+                disabled={status === "running"}
+                className="bg-background border-border h-12 text-white text-lg"
+                data-testid="input-trade-amount"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Session Duration</label>
+              <Select
+                value={duration.value}
+                onValueChange={(val) => {
+                  const d = DURATIONS.find((d) => d.value === val)!;
+                  setDuration(d);
+                  if (status === "idle") setTimeLeft(d.seconds);
+                }}
+                disabled={status === "running"}
+              >
+                <SelectTrigger className="bg-background border-border h-12 text-white" data-testid="select-duration">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {DURATIONS.map((d) => (
+                    <SelectItem key={d.value} value={d.value}>{d.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <Button
+                onClick={handleStart}
+                disabled={status === "running" || createBotMutation.isPending}
+                className="h-12 bg-green-600 hover:bg-green-500 text-white font-bold"
+                data-testid="button-start"
+              >
+                Start
               </Button>
-            </DialogTrigger>
-            <DialogContent className="sm:max-w-[425px] bg-card border-border">
-              <DialogHeader>
-                <DialogTitle>Configure New Bot</DialogTitle>
-              </DialogHeader>
-              <div className="space-y-4 py-4">
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Bot Name</label>
-                  <Input 
-                    placeholder="e.g. BTC Scalper Alpha" 
-                    value={newBot.name}
-                    onChange={(e) => setNewBot({ ...newBot, name: e.target.value })}
-                    className="bg-background"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Trading Pair</label>
-                  <Select value={newBot.pair} onValueChange={(val) => setNewBot({ ...newBot, pair: val })}>
-                    <SelectTrigger className="bg-background">
-                      <SelectValue placeholder="Select pair" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="BTC/USDT">BTC/USDT</SelectItem>
-                      <SelectItem value="ETH/USDT">ETH/USDT</SelectItem>
-                      <SelectItem value="SOL/USDT">SOL/USDT</SelectItem>
-                      <SelectItem value="BNB/USDT">BNB/USDT</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Strategy</label>
-                  <Select value={newBot.strategy} onValueChange={(val) => setNewBot({ ...newBot, strategy: val })}>
-                    <SelectTrigger className="bg-background">
-                      <SelectValue placeholder="Select strategy" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="grid">Grid Trading</SelectItem>
-                      <SelectItem value="dca">DCA (Martingale)</SelectItem>
-                      <SelectItem value="ml_momentum">ML Momentum</SelectItem>
-                      <SelectItem value="scalping">High-Freq Scalping</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <Button 
-                  className="w-full mt-4" 
-                  onClick={handleCreateBot}
-                  disabled={createBotMutation.isPending}
-                >
-                  {createBotMutation.isPending ? "Creating..." : "Deploy Bot"}
-                </Button>
-              </div>
-            </DialogContent>
-          </Dialog>
+              <Button
+                onClick={handlePause}
+                disabled={status !== "running"}
+                className="h-12 bg-yellow-600 hover:bg-yellow-500 text-white font-bold"
+                data-testid="button-pause"
+              >
+                Pause
+              </Button>
+              <Button
+                onClick={handleStop}
+                disabled={status === "idle"}
+                className="h-12 bg-red-700 hover:bg-red-600 text-white font-bold"
+                data-testid="button-stop"
+              >
+                Stop
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Stats Grid */}
+        <div className="grid grid-cols-2 gap-3">
+          {[
+            { label: "CURRENT BALANCE", value: `$${balance.toLocaleString("en-US", { minimumFractionDigits: 2 })}` },
+            { label: "TRADE AMOUNT", value: `$${parseFloat(tradeAmount || "0").toLocaleString("en-US")}` },
+            { label: "DURATION", value: duration.label.replace(" Minute", " min").replace(" Minutes", " min").replace(" Hour", " hr") },
+            { label: "SESSIONS", value: sessions.toString() },
+            { label: "TOTAL P/L", value: `${totalPnl >= 0 ? "" : "-"}$${Math.abs(totalPnl).toFixed(2)}`, pnl: totalPnl },
+            { label: "WIN RATE", value: `${winRate}%` },
+          ].map(({ label, value, pnl }) => (
+            <div
+              key={label}
+              className="bg-card border border-primary/20 rounded-lg p-4"
+              style={{ borderLeft: "3px solid hsl(var(--primary))" }}
+            >
+              <p className="text-xs font-bold uppercase tracking-widest text-muted-foreground mb-1">{label}</p>
+              <p className={`text-xl font-bold font-mono ${pnl !== undefined ? (pnl >= 0 ? "text-green-400" : "text-red-400") : "text-white"}`}>
+                {value}
+              </p>
+            </div>
+          ))}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {isLoading ? (
-            Array(3).fill(0).map((_, i) => (
-              <Card key={i} className="bg-card border-border h-[250px]">
-                <CardContent className="p-6 h-full flex flex-col justify-center space-y-4">
-                  <div className="h-6 bg-muted animate-pulse rounded w-3/4"></div>
-                  <div className="h-10 bg-muted animate-pulse rounded w-full mt-4"></div>
-                  <div className="h-10 bg-muted animate-pulse rounded w-full"></div>
-                </CardContent>
-              </Card>
-            ))
-          ) : bots && bots.length > 0 ? (
-            bots.map((bot) => (
-              <Card key={bot.id} className={`bg-card border-border hover-elevate transition-all ${bot.status === 'running' ? 'ring-1 ring-primary/20' : ''}`}>
-                <CardHeader className="pb-2">
-                  <div className="flex justify-between items-start">
-                    <CardTitle className="text-lg truncate pr-2">{bot.name}</CardTitle>
-                    <div className={`px-2 py-1 rounded text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 ${
-                      bot.status === 'running' ? 'bg-success/10 text-success' : 'bg-muted text-muted-foreground'
-                    }`}>
-                      {bot.status === 'running' && <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse"></span>}
-                      {bot.status}
-                    </div>
-                  </div>
-                  <div className="text-sm text-muted-foreground flex items-center gap-2 mt-1">
-                    <span className="font-mono text-white font-medium">{bot.pair}</span>
-                    <span className="w-1 h-1 rounded-full bg-muted-foreground/50"></span>
-                    <span className="capitalize flex items-center gap-1">
-                      <Settings2 className="w-3 h-3" /> {bot.strategy.replace('_', ' ')}
-                    </span>
-                  </div>
-                </CardHeader>
-                <CardContent className="pb-4">
-                  <div className="grid grid-cols-2 gap-4 mt-2 p-3 bg-background rounded-lg border border-border">
-                    <div>
-                      <p className="text-xs text-muted-foreground mb-1">Total PnL</p>
-                      <p className={`font-mono font-bold ${
-                        (bot.profitLoss || 0) >= 0 ? 'text-success' : 'text-destructive'
-                      }`}>
-                        {(bot.profitLoss || 0) >= 0 ? '+' : ''}${(bot.profitLoss || 0).toFixed(2)}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-muted-foreground mb-1">Trades Executed</p>
-                      <p className="font-mono font-bold text-white flex items-center gap-1.5">
-                        <Activity className="w-3.5 h-3.5 text-primary" /> {bot.trades || 0}
-                      </p>
-                    </div>
-                  </div>
-                </CardContent>
-                <CardFooter className="flex gap-2 pt-0">
-                  <Button 
-                    variant={bot.status === 'running' ? 'secondary' : 'default'}
-                    className="flex-1 gap-2"
-                    onClick={() => handleToggleStatus(bot.id, bot.status)}
-                    disabled={updateBotMutation.isPending}
-                  >
-                    {bot.status === 'running' ? (
-                      <><Square className="w-4 h-4 fill-current" /> Stop</>
-                    ) : (
-                      <><Play className="w-4 h-4 fill-current" /> Start</>
-                    )}
-                  </Button>
-                  <Button 
-                    variant="ghost" 
-                    size="icon"
-                    className="text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                    onClick={() => handleDelete(bot.id)}
-                    disabled={deleteBotMutation.isPending}
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </Button>
-                </CardFooter>
-              </Card>
-            ))
-          ) : (
-            <div className="col-span-full py-12 text-center border border-dashed border-border rounded-lg bg-card/50">
-              <BotIcon className="w-12 h-12 text-muted-foreground mx-auto mb-4 opacity-50" />
-              <h3 className="text-lg font-medium text-white mb-1">No active bots</h3>
-              <p className="text-muted-foreground mb-4">Deploy your first AI trading bot to start earning.</p>
-              <Button onClick={() => setIsCreateOpen(true)}>Create New Bot</Button>
+        {/* Status + Timer */}
+        <Card className="bg-card border border-primary/20">
+          <CardContent className="p-5 space-y-4">
+            <div className="flex items-center gap-2">
+              <span className={`w-2.5 h-2.5 rounded-full ${status === "running" ? "bg-green-400 animate-pulse" : status === "paused" ? "bg-yellow-400" : "bg-muted-foreground"}`} />
+              <span className={`text-sm font-semibold ${status === "running" ? "text-green-400" : status === "paused" ? "text-yellow-400" : "text-muted-foreground"}`}>
+                {status === "running" ? "Trading Active" : status === "paused" ? "Paused" : "Ready to Trade"}
+              </span>
             </div>
-          )}
-        </div>
+            <div className="text-center">
+              <p className="text-5xl font-mono font-bold text-primary tracking-widest">
+                {formatTime(timeLeft)}
+              </p>
+            </div>
+            <div className="space-y-1">
+              <div className="h-2 bg-background rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-green-500 to-primary transition-all duration-1000"
+                  style={{ width: `${progress}%` }}
+                />
+              </div>
+              <p className="text-xs text-center text-muted-foreground">Cycle</p>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Live Execution Logs */}
+        <Card className="bg-card border border-border">
+          <CardContent className="p-5">
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="font-bold text-white text-base">Live Execution Logs</h3>
+              <span className="text-xs text-muted-foreground">{logs.length} entries</span>
+            </div>
+            <div className="bg-background rounded-lg p-4 h-52 overflow-y-auto space-y-2 font-mono text-sm">
+              {logs.length === 0 ? (
+                <p className="text-muted-foreground text-xs">No logs yet. Start the bot to begin trading.</p>
+              ) : (
+                logs.map((log, i) => (
+                  <div key={i} className="flex gap-3">
+                    <span className="text-muted-foreground shrink-0">[{log.time}]</span>
+                    <span className={logColor(log.type)}>{log.text}</span>
+                  </div>
+                ))
+              )}
+              <div ref={logsEndRef} />
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Saved Bots List */}
+        {!isLoading && bots.length > 0 && (
+          <div className="space-y-2">
+            <h3 className="text-sm font-bold uppercase tracking-widest text-muted-foreground">Saved Bots</h3>
+            {bots.map((bot) => (
+              <div key={bot.id} className="flex items-center justify-between bg-card border border-border rounded-lg px-4 py-3">
+                <div>
+                  <p className="font-medium text-white text-sm">{bot.name}</p>
+                  <p className="text-xs text-muted-foreground">{bot.pair} · {bot.strategy} · <span className={bot.status === "running" ? "text-green-400" : "text-muted-foreground"}>{bot.status}</span></p>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="text-muted-foreground hover:text-red-400"
+                  onClick={() => handleDelete(bot.id)}
+                  data-testid={`button-delete-bot-${bot.id}`}
+                >
+                  <Trash2 className="w-4 h-4" />
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </AppLayout>
   );

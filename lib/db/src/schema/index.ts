@@ -3,3 +3,4 @@ export * from "./deposits";
 export * from "./withdrawals";
 export * from "./bots";
 export * from "./transactions";
+export * from "./sessions";

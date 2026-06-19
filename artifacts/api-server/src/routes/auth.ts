@@ -18,14 +18,14 @@ const LoginSchema = z.object({
   password: z.string().min(1),
 });
 
-export function requireAuth(req: any, res: any, next: any) {
+export async function requireAuth(req: any, res: any, next: any) {
   const authHeader = req.headers["authorization"] as string | undefined;
   const token = authHeader?.replace("Bearer ", "");
   if (!token) {
     res.status(401).json({ error: "Unauthorized" });
     return;
   }
-  const userId = getSessionUserId(token);
+  const userId = await getSessionUserId(token);
   if (!userId) {
     res.status(401).json({ error: "Unauthorized" });
     return;
@@ -51,7 +51,7 @@ router.post("/register", async (req, res) => {
     const passwordHash = hashPassword(password);
     const [user] = await db.insert(usersTable).values({ email, passwordHash, name }).returning();
     const token = generateToken(user.id);
-    createSession(token, user.id);
+    await createSession(token, user.id);
     res.status(201).json({
       user: { id: user.id, email: user.email, name: user.name, balance: parseFloat(user.balance), createdAt: user.createdAt },
       token,
@@ -76,7 +76,7 @@ router.post("/login", async (req, res) => {
       return;
     }
     const token = generateToken(user.id);
-    createSession(token, user.id);
+    await createSession(token, user.id);
     res.json({
       user: { id: user.id, email: user.email, name: user.name, balance: parseFloat(user.balance), createdAt: user.createdAt },
       token,
@@ -87,8 +87,8 @@ router.post("/login", async (req, res) => {
   }
 });
 
-router.post("/logout", requireAuth, (req: any, res) => {
-  deleteSession(req.token);
+router.post("/logout", requireAuth, async (req: any, res) => {
+  await deleteSession(req.token);
   res.json({ message: "Logged out successfully" });
 });
 
