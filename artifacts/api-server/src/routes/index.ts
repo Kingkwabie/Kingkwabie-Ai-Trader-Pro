@@ -8,6 +8,7 @@ import withdrawalsRouter from "./withdrawals.js";
 import botsRouter from "./bots.js";
 import transactionsRouter from "./transactions.js";
 import tradingRouter from "./trading.js";
+import settingsRouter from "./settings.js";
 
 const router: IRouter = Router();
 
@@ -20,5 +21,6 @@ router.use("/withdrawals", withdrawalsRouter);
 router.use("/bots", botsRouter);
 router.use("/transactions", transactionsRouter);
 router.use("/trading", tradingRouter);
+router.use("/settings", settingsRouter);
 
 export default router;

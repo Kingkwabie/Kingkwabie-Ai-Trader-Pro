@@ -8,6 +8,8 @@ export const usersTable = pgTable("users", {
   passwordHash: text("password_hash").notNull(),
   name: text("name").notNull(),
   balance: numeric("balance", { precision: 18, scale: 8 }).notNull().default("0"),
+  binanceApiKey: text("binance_api_key"),
+  binanceApiSecret: text("binance_api_secret"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

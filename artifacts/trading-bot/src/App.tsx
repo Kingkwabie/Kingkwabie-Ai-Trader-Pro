@@ -14,6 +14,7 @@ import Deposits from "@/pages/deposits";
 import Withdrawals from "@/pages/withdrawals";
 import Bots from "@/pages/bots";
 import Tutorials from "@/pages/tutorials";
+import Settings from "@/pages/settings";
 import NotFound from "@/pages/not-found";
 
 const queryClient = new QueryClient({
@@ -73,6 +74,9 @@ function Router() {
       </Route>
       <Route path="/tutorials">
         <ProtectedRoute component={Tutorials} />
+      </Route>
+      <Route path="/settings">
+        <ProtectedRoute component={Settings} />
       </Route>
       
       <Route component={NotFound} />
