@@ -7,6 +7,7 @@ import depositsRouter from "./deposits.js";
 import withdrawalsRouter from "./withdrawals.js";
 import botsRouter from "./bots.js";
 import transactionsRouter from "./transactions.js";
+import tradingRouter from "./trading.js";
 
 const router: IRouter = Router();
 
@@ -18,5 +19,6 @@ router.use("/deposits", depositsRouter);
 router.use("/withdrawals", withdrawalsRouter);
 router.use("/bots", botsRouter);
 router.use("/transactions", transactionsRouter);
+router.use("/trading", tradingRouter);
 
 export default router;
