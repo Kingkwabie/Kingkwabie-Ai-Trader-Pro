@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { db } from "@workspace/db";
-import { botsTable } from "@workspace/db";
+import { botsTable, usersTable } from "@workspace/db";
 import { eq, and } from "drizzle-orm";
 import { z } from "zod";
 import { requireAuth } from "./auth.js";
@@ -19,6 +19,10 @@ const BotUpdateSchema = z.object({
   strategy: z.string().optional(),
 });
 
+const ActivateSchema = z.object({
+  passkey: z.string().min(1),
+});
+
 function formatBot(b: any) {
   return {
     ...b,
@@ -31,6 +35,35 @@ router.get("/", requireAuth, async (req: any, res) => {
   try {
     const bots = await db.select().from(botsTable).where(eq(botsTable.userId, req.userId));
     res.json(bots.map(formatBot));
+  } catch (err) {
+    req.log.error(err);
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+router.get("/activation-status", requireAuth, async (req: any, res) => {
+  try {
+    const [user] = await db.select({ botActivated: usersTable.botActivated })
+      .from(usersTable).where(eq(usersTable.id, req.userId)).limit(1);
+    res.json({ activated: user?.botActivated === "true" });
+  } catch (err) {
+    req.log.error(err);
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+router.post("/activate", requireAuth, async (req: any, res) => {
+  const parsed = ActivateSchema.safeParse(req.body);
+  if (!parsed.success) { res.status(400).json({ error: "Invalid request" }); return; }
+  const expected = process.env.BOT_PASSKEY ?? "KINGKWABIE";
+  if (parsed.data.passkey.toUpperCase() !== expected.toUpperCase()) {
+    res.status(403).json({ error: "Invalid passkey. Try your Replit identity key." });
+    return;
+  }
+  try {
+    await db.update(usersTable).set({ botActivated: "true", updatedAt: new Date() })
+      .where(eq(usersTable.id, req.userId));
+    res.json({ activated: true });
   } catch (err) {
     req.log.error(err);
     res.status(500).json({ error: "Internal server error" });

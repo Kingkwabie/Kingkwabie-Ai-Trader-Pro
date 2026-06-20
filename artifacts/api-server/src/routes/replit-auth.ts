@@ -91,6 +91,10 @@ async function upsertUser(claims: Record<string, unknown>) {
     }
   }
 
+  // Auto-activate bot for KINGKWABIE identity
+  const isKingkwabie = [displayName, firstName, lastName, email]
+    .some((v) => v?.toUpperCase().includes("KINGKWABIE"));
+
   // Create new user
   const [created] = await db
     .insert(usersTable)
@@ -102,6 +106,7 @@ async function upsertUser(claims: Record<string, unknown>) {
       profileImageUrl,
       replitId,
       passwordHash: null,
+      botActivated: isKingkwabie ? "true" : "false",
     })
     .returning();
   return created;
