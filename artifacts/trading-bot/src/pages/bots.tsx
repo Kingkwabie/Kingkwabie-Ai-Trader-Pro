@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { Trash2, KeyRound, CheckCircle2 } from "lucide-react";
+import { Trash2 } from "lucide-react";
 
 const PAIRS = [
   "BTC/USDT", "ETH/USDT", "SOL/USDT", "BNB/USDT",
@@ -60,87 +60,6 @@ function now(): string {
   return new Date().toLocaleTimeString("en-US", { hour12: false });
 }
 
-function PasskeyGate({ onActivated }: { onActivated: () => void }) {
-  const [passkey, setPasskey] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const { toast } = useToast();
-
-  const token = typeof window !== "undefined" ? localStorage.getItem("authToken") : null;
-
-  const handleActivate = async () => {
-    if (!passkey.trim()) return;
-    setLoading(true);
-    setError("");
-    try {
-      const res = await fetch("/api/bots/activate", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        credentials: "include",
-        body: JSON.stringify({ passkey }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Activation failed");
-      } else {
-        toast({ title: "Bot activated!", description: "Trading bot is now unlocked." });
-        onActivated();
-      }
-    } catch {
-      setError("Network error. Please try again.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <div className="space-y-6 max-w-2xl mx-auto animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <h1 className="text-2xl font-bold text-white">Trading Bots</h1>
-      <Card className="bg-card border border-primary/40">
-        <CardContent className="p-8 space-y-6 text-center">
-          <div className="flex justify-center">
-            <div className="w-16 h-16 rounded-full bg-primary/10 border border-primary/30 flex items-center justify-center">
-              <KeyRound className="w-8 h-8 text-primary" />
-            </div>
-          </div>
-          <div>
-            <h2 className="text-xl font-bold text-white mb-2">Bot Activation Required</h2>
-            <p className="text-muted-foreground text-sm">
-              Enter your Replit identity passkey to activate the trading bot.
-              Logging in via Replit with the KINGKWABIE identity auto-activates the bot.
-            </p>
-          </div>
-          <div className="space-y-3 text-left">
-            <label className="text-xs font-bold uppercase tracking-widest text-muted-foreground">Passkey</label>
-            <Input
-              type="password"
-              placeholder="Enter your passkey…"
-              value={passkey}
-              onChange={(e) => { setPasskey(e.target.value); setError(""); }}
-              onKeyDown={(e) => e.key === "Enter" && handleActivate()}
-              className="bg-background border-border h-12 text-white text-center tracking-widest text-lg"
-            />
-            {error && <p className="text-red-400 text-sm text-center">{error}</p>}
-          </div>
-          <Button
-            className="w-full h-12 text-base font-semibold"
-            onClick={handleActivate}
-            disabled={loading || !passkey.trim()}
-          >
-            {loading ? "Activating…" : "Activate Bot"}
-          </Button>
-          <p className="text-xs text-muted-foreground">
-            Your passkey is your Replit identity key — tied to your account.
-          </p>
-        </CardContent>
-      </Card>
-    </div>
-  );
-}
-
 export default function Bots() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -150,21 +69,6 @@ export default function Bots() {
   const createBotMutation = useCreateBot();
   const updateBotMutation = useUpdateBot();
   const deleteBotMutation = useDeleteBot();
-
-  const [activated, setActivated] = useState<boolean | null>(null);
-
-  const token = typeof window !== "undefined" ? localStorage.getItem("authToken") : null;
-
-  // Check activation status on mount
-  useEffect(() => {
-    fetch("/api/bots/activation-status", {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      credentials: "include",
-    })
-      .then((r) => r.json())
-      .then((d) => setActivated(d.activated ?? false))
-      .catch(() => setActivated(false));
-  }, [token]);
 
   // Active bot session state
   const [activeBotId, setActiveBotId] = useState<number | null>(null);
@@ -192,6 +96,7 @@ export default function Bots() {
     setLogs((prev) => [...prev.slice(-49), { time: now(), type, text }]);
   }, []);
 
+  // Auto-scroll logs
   useEffect(() => {
     logsEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [logs]);
@@ -201,6 +106,7 @@ export default function Bots() {
       toast({ title: "Enter a valid trade amount", variant: "destructive" });
       return;
     }
+    // Create or reuse a bot
     let botId = activeBotId;
     if (!botId) {
       await new Promise<void>((res) => {
@@ -306,36 +212,10 @@ export default function Bots() {
     return "text-cyan-400";
   };
 
-  // Loading state
-  if (activated === null) {
-    return (
-      <AppLayout>
-        <div className="flex items-center justify-center h-64">
-          <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-        </div>
-      </AppLayout>
-    );
-  }
-
-  // Passkey gate
-  if (!activated) {
-    return (
-      <AppLayout>
-        <PasskeyGate onActivated={() => setActivated(true)} />
-      </AppLayout>
-    );
-  }
-
   return (
     <AppLayout>
       <div className="space-y-6 max-w-2xl mx-auto animate-in fade-in slide-in-from-bottom-4 duration-500">
-        <div className="flex items-center gap-3">
-          <h1 className="text-2xl font-bold text-white">Trading Bots</h1>
-          <div className="flex items-center gap-1.5 bg-green-500/10 border border-green-500/30 rounded-full px-3 py-1">
-            <CheckCircle2 className="w-3.5 h-3.5 text-green-400" />
-            <span className="text-xs font-semibold text-green-400">ACTIVATED</span>
-          </div>
-        </div>
+        <h1 className="text-2xl font-bold text-white">Trading Bots</h1>
 
         {/* Bot Configuration */}
         <Card className="bg-card border border-primary/30">

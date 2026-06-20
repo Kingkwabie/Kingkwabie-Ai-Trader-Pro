@@ -5,17 +5,11 @@ import { z } from "zod/v4";
 export const usersTable = pgTable("users", {
   id: serial("id").primaryKey(),
   email: text("email").notNull().unique(),
-  passwordHash: text("password_hash"),
-  name: text("name").notNull().default(""),
+  passwordHash: text("password_hash").notNull(),
+  name: text("name").notNull(),
   balance: numeric("balance", { precision: 18, scale: 8 }).notNull().default("0"),
   binanceApiKey: text("binance_api_key"),
   binanceApiSecret: text("binance_api_secret"),
-  replitId: text("replit_id").unique(),
-  firstName: text("first_name"),
-  lastName: text("last_name"),
-  profileImageUrl: text("profile_image_url"),
-  botActivated: text("bot_activated").default("false").notNull(),
-  updatedAt: timestamp("updated_at").defaultNow().notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 

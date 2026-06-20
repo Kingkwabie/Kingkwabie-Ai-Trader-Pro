@@ -46,8 +46,3 @@ externalPort = 3000
 [[ports]]
 localPort = 22932
 externalPort = 4200
-
-[userenv]
-
-[userenv.shared]
-BOT_PASSKEY = "KINGKWABIE"

@@ -1,8 +1,0 @@
-uploads = []
-outputs = []
-
-[[generated]]
-id = "CgluE9kjLTX6lgt3PeKIZ"
-uri = "file://artifacts/kingkwabie-mobile/assets/images/icon.png"
-type = "image"
-title = "generated_image"

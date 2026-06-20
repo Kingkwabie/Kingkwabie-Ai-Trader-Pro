@@ -42,6 +42,7 @@ export default function Login() {
 
   const handleAuthSuccess = (token: string) => {
     localStorage.setItem("authToken", token);
+    // Reset the cached /me query so ProtectedRoute re-fetches with the new token
     queryClient.resetQueries({ queryKey: getGetMeQueryKey() });
     setLocation("/dashboard");
   };
@@ -72,11 +73,6 @@ export default function Login() {
     });
   };
 
-  const handleOAuthLogin = () => {
-    const base = import.meta.env.BASE_URL?.replace(/\/+$/, "") || "";
-    window.location.href = `/api/login?returnTo=${encodeURIComponent(base + "/dashboard")}`;
-  };
-
   return (
     <div className="min-h-screen bg-background text-foreground dark flex items-center justify-center p-4 relative overflow-hidden">
       <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-primary/10 rounded-full blur-[100px] pointer-events-none" />
@@ -92,29 +88,7 @@ export default function Login() {
           <p className="text-muted-foreground mt-2">Sign in to your trading terminal</p>
         </div>
 
-        <div className="bg-card border border-border rounded-xl p-6 shadow-xl space-y-5">
-          {/* OAuth login */}
-          <Button
-            type="button"
-            variant="outline"
-            className="w-full h-12 text-base font-semibold border-primary/40 hover:border-primary hover:bg-primary/5"
-            onClick={handleOAuthLogin}
-          >
-            <svg className="w-5 h-5 mr-2" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 14H9V8h2v8zm4 0h-2V8h2v8z"/>
-            </svg>
-            Continue with Replit
-          </Button>
-
-          <div className="relative">
-            <div className="absolute inset-0 flex items-center">
-              <span className="w-full border-t border-border" />
-            </div>
-            <div className="relative flex justify-center text-xs uppercase">
-              <span className="bg-card px-2 text-muted-foreground">or use email</span>
-            </div>
-          </div>
-
+        <div className="bg-card border border-border rounded-xl p-6 shadow-xl">
           <Tabs defaultValue="login" className="w-full">
             <TabsList className="grid w-full grid-cols-2 mb-6">
               <TabsTrigger value="login" data-testid="tab-login">Login</TabsTrigger>
