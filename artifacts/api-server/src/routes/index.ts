@@ -1,6 +1,7 @@
 import { Router, type IRouter } from "express";
 import healthRouter from "./health.js";
 import authRouter from "./auth.js";
+import replitAuthRouter from "./replit-auth.js";
 import marketsRouter from "./markets.js";
 import dashboardRouter from "./dashboard.js";
 import depositsRouter from "./deposits.js";
@@ -13,6 +14,7 @@ import settingsRouter from "./settings.js";
 const router: IRouter = Router();
 
 router.use(healthRouter);
+router.use(replitAuthRouter);
 router.use("/auth", authRouter);
 router.use("/markets", marketsRouter);
 router.use("/dashboard", dashboardRouter);

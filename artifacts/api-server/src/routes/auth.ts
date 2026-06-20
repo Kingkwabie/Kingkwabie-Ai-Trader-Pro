@@ -19,6 +19,12 @@ const LoginSchema = z.object({
 });
 
 export async function requireAuth(req: any, res: any, next: any) {
+  // If authMiddleware already set userId from OIDC session, pass through
+  if (req.userId) {
+    next();
+    return;
+  }
+
   const authHeader = req.headers["authorization"] as string | undefined;
   const token = authHeader?.replace("Bearer ", "");
   if (!token) {
@@ -56,7 +62,7 @@ router.post("/register", async (req, res) => {
       user: { id: user.id, email: user.email, name: user.name, balance: parseFloat(user.balance), createdAt: user.createdAt },
       token,
     });
-  } catch (err) {
+  } catch (err: any) {
     req.log.error(err);
     res.status(500).json({ error: "Internal server error" });
   }
@@ -71,7 +77,7 @@ router.post("/login", async (req, res) => {
   const { email, password } = parsed.data;
   try {
     const [user] = await db.select().from(usersTable).where(eq(usersTable.email, email)).limit(1);
-    if (!user || !verifyPassword(password, user.passwordHash)) {
+    if (!user || !user.passwordHash || !verifyPassword(password, user.passwordHash)) {
       res.status(401).json({ error: "Invalid email or password" });
       return;
     }
@@ -81,14 +87,14 @@ router.post("/login", async (req, res) => {
       user: { id: user.id, email: user.email, name: user.name, balance: parseFloat(user.balance), createdAt: user.createdAt },
       token,
     });
-  } catch (err) {
+  } catch (err: any) {
     req.log.error(err);
     res.status(500).json({ error: "Internal server error" });
   }
 });
 
 router.post("/logout", requireAuth, async (req: any, res) => {
-  await deleteSession(req.token);
+  if (req.token) await deleteSession(req.token);
   res.json({ message: "Logged out successfully" });
 });
 
@@ -100,7 +106,7 @@ router.get("/me", requireAuth, async (req: any, res) => {
       return;
     }
     res.json({ id: user.id, email: user.email, name: user.name, balance: parseFloat(user.balance), createdAt: user.createdAt });
-  } catch (err) {
+  } catch (err: any) {
     req.log.error(err);
     res.status(500).json({ error: "Internal server error" });
   }
