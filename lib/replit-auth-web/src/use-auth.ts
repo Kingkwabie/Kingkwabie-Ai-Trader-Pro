@@ -8,7 +8,7 @@ export interface AuthUser {
   profileImageUrl: string | null;
 }
 
-interface AuthState {
+export interface AuthState {
   user: AuthUser | null;
   isLoading: boolean;
   isAuthenticated: boolean;
