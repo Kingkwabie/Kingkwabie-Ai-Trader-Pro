@@ -303,6 +303,21 @@ paths:
                 items:
                   $ref: "#/components/schemas/Transaction"
 
+  /transactions/trades:
+    get:
+      operationId: getTrades
+      tags: [transactions]
+      summary: Get trade history only
+      responses:
+        "200":
+          description: Trade transactions with P&L
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Transaction"
+
 components:
   schemas:
     HealthStatus:
@@ -527,6 +542,12 @@ components:
           type: number
         coin:
           type: ["string", "null"]
+        side:
+          type: ["string", "null"]
+        pnl:
+          type: ["number", "null"]
+        executedQty:
+          type: ["number", "null"]
         status:
           type: string
         description:

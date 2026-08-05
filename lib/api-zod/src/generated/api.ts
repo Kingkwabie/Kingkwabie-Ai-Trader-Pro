@@ -230,10 +230,31 @@ export const GetTransactionsResponseItem = zod.object({
   "type": zod.string(),
   "amount": zod.number(),
   "coin": zod.string().nullish(),
+  "side": zod.string().nullish(),
+  "pnl": zod.number().nullish(),
+  "executedQty": zod.number().nullish(),
   "status": zod.string(),
   "description": zod.string().nullish(),
   "createdAt": zod.string()
 })
 export const GetTransactionsResponse = zod.array(GetTransactionsResponseItem)
+
+
+/**
+ * @summary Get trade history only
+ */
+export const GetTradesResponseItem = zod.object({
+  "id": zod.number(),
+  "type": zod.string(),
+  "amount": zod.number(),
+  "coin": zod.string().nullish(),
+  "side": zod.string().nullish(),
+  "pnl": zod.number().nullish(),
+  "executedQty": zod.number().nullish(),
+  "status": zod.string(),
+  "description": zod.string().nullish(),
+  "createdAt": zod.string()
+})
+export const GetTradesResponse = zod.array(GetTradesResponseItem)
 
 

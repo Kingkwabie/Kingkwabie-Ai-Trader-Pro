@@ -29,13 +29,19 @@ router.post("/order", requireAuth, async (req: any, res) => {
     const order = await placeMarketOrder(symbol, side, quoteOrderQty);
 
     const executedValue = parseFloat(order.cummulativeQuoteQty);
-    const pnl = side === "SELL" ? executedValue - quoteOrderQty : 0;
+    const executedQtyNum = parseFloat(order.executedQty);
+    // For SELL: profit = what we received minus what we spent buying
+    // For BUY: cost recorded as negative pnl (we're spending)
+    const pnl = side === "SELL" ? executedValue - quoteOrderQty : -quoteOrderQty;
 
     await db.insert(transactionsTable).values({
       userId: req.userId,
       type: "trade",
       amount: executedValue.toString(),
       coin: symbol,
+      side,
+      pnl: pnl.toString(),
+      executedQty: executedQtyNum.toString(),
       status: "completed",
       description: `${side} ${order.executedQty} ${symbol} @ market — Order #${order.orderId}`,
     });

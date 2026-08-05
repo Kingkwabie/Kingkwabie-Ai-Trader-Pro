@@ -1,6 +1,6 @@
 import { ReactNode, useState } from "react";
 import { Link, useLocation } from "wouter";
-import { Menu, X, LayoutDashboard, LineChart, Wallet, ArrowDownToLine, Bot, BookOpen, Settings, LogOut } from "lucide-react";
+import { Menu, X, LayoutDashboard, LineChart, Wallet, ArrowDownToLine, Bot, BookOpen, Settings, LogOut, ArrowRightLeft } from "lucide-react";
 import { useLogout } from "@workspace/api-client-react";
 import { Button } from "@/components/ui/button";
 
@@ -24,6 +24,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
     { href: "/deposits", label: "Deposits", icon: Wallet },
     { href: "/withdrawals", label: "Withdrawals", icon: ArrowDownToLine },
     { href: "/bots", label: "Trading Bots", icon: Bot },
+    { href: "/trades", label: "Trade History", icon: ArrowRightLeft },
     { href: "/tutorials", label: "Tutorials", icon: BookOpen },
     { href: "/settings", label: "Settings", icon: Settings },
   ];

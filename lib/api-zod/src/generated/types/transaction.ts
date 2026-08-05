@@ -12,6 +12,12 @@ export interface Transaction {
   amount: number;
   /** @nullable */
   coin?: string | null;
+  /** @nullable */
+  side?: string | null;
+  /** @nullable */
+  pnl?: number | null;
+  /** @nullable */
+  executedQty?: number | null;
   status: string;
   /** @nullable */
   description?: string | null;

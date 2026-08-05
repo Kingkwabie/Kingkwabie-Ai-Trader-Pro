@@ -15,6 +15,7 @@ import Withdrawals from "@/pages/withdrawals";
 import Bots from "@/pages/bots";
 import Tutorials from "@/pages/tutorials";
 import Settings from "@/pages/settings";
+import Trades from "@/pages/trades";
 import NotFound from "@/pages/not-found";
 
 const queryClient = new QueryClient({
@@ -71,6 +72,9 @@ function Router() {
       </Route>
       <Route path="/bots">
         <ProtectedRoute component={Bots} />
+      </Route>
+      <Route path="/trades">
+        <ProtectedRoute component={Trades} />
       </Route>
       <Route path="/tutorials">
         <ProtectedRoute component={Tutorials} />

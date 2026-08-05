@@ -8,6 +8,9 @@ export const transactionsTable = pgTable("transactions", {
   type: text("type").notNull(), // deposit | withdrawal | trade
   amount: numeric("amount", { precision: 18, scale: 8 }).notNull(),
   coin: text("coin"),
+  side: text("side"), // BUY | SELL (for trades)
+  pnl: numeric("pnl", { precision: 18, scale: 8 }), // profit/loss for this trade
+  executedQty: numeric("executed_qty", { precision: 18, scale: 8 }), // asset qty received/sold
   status: text("status").notNull().default("completed"),
   description: text("description"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
