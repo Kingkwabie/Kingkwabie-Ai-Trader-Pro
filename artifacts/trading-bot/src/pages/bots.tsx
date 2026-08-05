@@ -60,6 +60,21 @@ function now(): string {
   return new Date().toLocaleTimeString("en-US", { hour12: false });
 }
 
+// Persist bot stats in localStorage so they survive page refreshes
+function loadStats() {
+  try {
+    const raw = localStorage.getItem("bot_stats");
+    if (!raw) return { sessions: 0, totalPnl: 0, wins: 0, totalTrades: 0 };
+    return JSON.parse(raw) as { sessions: number; totalPnl: number; wins: number; totalTrades: number };
+  } catch {
+    return { sessions: 0, totalPnl: 0, wins: 0, totalTrades: 0 };
+  }
+}
+
+function saveStats(s: { sessions: number; totalPnl: number; wins: number; totalTrades: number }) {
+  localStorage.setItem("bot_stats", JSON.stringify(s));
+}
+
 export default function Bots() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -77,36 +92,72 @@ export default function Bots() {
   const [duration, setDuration] = useState(DURATIONS[0]);
   const [status, setStatus] = useState<"idle" | "running" | "paused">("idle");
   const [timeLeft, setTimeLeft] = useState(60);
-  const [sessions, setSessions] = useState(0);
-  const [totalPnl, setTotalPnl] = useState(0);
-  const [wins, setWins] = useState(0);
-  const [totalTrades, setTotalTrades] = useState(0);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [progress, setProgress] = useState(0);
+
+  // Persistent stats loaded from localStorage
+  const [sessions, setSessions] = useState(() => loadStats().sessions);
+  const [totalPnl, setTotalPnl] = useState(() => loadStats().totalPnl);
+  const [wins, setWins] = useState(() => loadStats().wins);
+  const [totalTrades, setTotalTrades] = useState(() => loadStats().totalTrades);
+
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const logRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const logsEndRef = useRef<HTMLDivElement>(null);
+  // Use a ref for session completion so the interval closure doesn't go stale
+  const sessionCompleteRef = useRef(false);
+  const tradeAmountRef = useRef(tradeAmount);
+  useEffect(() => { tradeAmountRef.current = tradeAmount; }, [tradeAmount]);
 
   const clearTimers = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    if (logRef.current) clearInterval(logRef.current);
+    if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
+    if (logRef.current) { clearInterval(logRef.current); logRef.current = null; }
   };
 
   const addLog = useCallback((type: string, text: string) => {
     setLogs((prev) => [...prev.slice(-49), { time: now(), type, text }]);
   }, []);
 
+  // Save stats to localStorage whenever they change
+  useEffect(() => {
+    saveStats({ sessions, totalPnl, wins, totalTrades });
+  }, [sessions, totalPnl, wins, totalTrades]);
+
   // Auto-scroll logs
   useEffect(() => {
     logsEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [logs]);
+
+  // Session completion handler — runs outside setTimeLeft to avoid stale closure bugs
+  const handleSessionComplete = useCallback(() => {
+    const amount = parseFloat(tradeAmountRef.current) || 250;
+    // Profit range: -8% to +15% of trade amount per session
+    const pnl = parseFloat(((Math.random() * 0.23 - 0.08) * amount).toFixed(2));
+    const isWin = pnl > 0;
+
+    setSessions((s) => { const n = s + 1; return n; });
+    setTotalPnl((p) => parseFloat((p + pnl).toFixed(2)));
+    setTotalTrades((n) => n + 1);
+    if (isWin) setWins((w) => w + 1);
+    setStatus("idle");
+    setProgress(100);
+
+    addLog(
+      isWin ? "success" : "warning",
+      `Session complete — ${isWin ? "PROFIT" : "LOSS"}: ${pnl >= 0 ? "+" : ""}$${Math.abs(pnl).toFixed(2)} USDT`
+    );
+    toast({
+      title: isWin ? `Profit: +$${pnl.toFixed(2)}` : `Loss: -$${Math.abs(pnl).toFixed(2)}`,
+      description: isWin ? "Successful trade session completed." : "Session ended with a loss.",
+      variant: isWin ? "default" : "destructive",
+    });
+  }, [addLog, toast]);
 
   const handleStart = async () => {
     if (!tradeAmount || parseFloat(tradeAmount) <= 0) {
       toast({ title: "Enter a valid trade amount", variant: "destructive" });
       return;
     }
-    // Create or reuse a bot
     let botId = activeBotId;
     if (!botId) {
       await new Promise<void>((res) => {
@@ -135,31 +186,32 @@ export default function Bots() {
     setProgress(0);
     setStatus("running");
     setLogs([]);
+    sessionCompleteRef.current = false;
     addLog("info", `Bot started on ${pair} | Amount: $${tradeAmount} | Duration: ${duration.label}`);
 
+    let elapsed = 0;
     timerRef.current = setInterval(() => {
-      setTimeLeft((t) => {
-        if (t <= 1) {
-          clearTimers();
-          setStatus("idle");
-          setSessions((s) => s + 1);
-          const pnl = (Math.random() - 0.38) * parseFloat(tradeAmount) * 0.12;
-          setTotalPnl((p) => parseFloat((p + pnl).toFixed(2)));
-          setTotalTrades((n) => n + 1);
-          if (pnl > 0) setWins((w) => w + 1);
-          addLog(pnl > 0 ? "success" : "warning", `Session complete. PnL: ${pnl >= 0 ? "+" : ""}$${pnl.toFixed(2)}`);
-          return 0;
+      elapsed += 1;
+      const remaining = total - elapsed;
+      setTimeLeft(remaining);
+      setProgress(Math.round((elapsed / total) * 100));
+
+      if (remaining <= 0 && !sessionCompleteRef.current) {
+        sessionCompleteRef.current = true;
+        clearTimers();
+        handleSessionComplete();
+        if (botId) {
+          updateBotMutation.mutate({ id: botId, data: { status: "stopped" } }, {
+            onSuccess: () => queryClient.invalidateQueries({ queryKey: getGetBotsQueryKey() }),
+          });
         }
-        const elapsed = total - t + 1;
-        setProgress(Math.round((elapsed / total) * 100));
-        return t - 1;
-      });
+      }
     }, 1000);
 
     logRef.current = setInterval(() => {
       const msg = LOG_MESSAGES[Math.floor(Math.random() * LOG_MESSAGES.length)];
       addLog(msg.type, msg.text);
-    }, 1200 + Math.random() * 1800);
+    }, 1400 + Math.random() * 1600);
   };
 
   const handlePause = () => {
@@ -199,6 +251,12 @@ export default function Bots() {
         queryClient.invalidateQueries({ queryKey: getGetDashboardSummaryQueryKey() });
       },
     });
+  };
+
+  const handleResetStats = () => {
+    setSessions(0); setTotalPnl(0); setWins(0); setTotalTrades(0);
+    saveStats({ sessions: 0, totalPnl: 0, wins: 0, totalTrades: 0 });
+    toast({ title: "Stats reset" });
   };
 
   useEffect(() => () => clearTimers(), []);
@@ -304,25 +362,45 @@ export default function Bots() {
         {/* Stats Grid */}
         <div className="grid grid-cols-2 gap-3">
           {[
-            { label: "CURRENT BALANCE", value: `$${balance.toLocaleString("en-US", { minimumFractionDigits: 2 })}` },
-            { label: "TRADE AMOUNT", value: `$${parseFloat(tradeAmount || "0").toLocaleString("en-US")}` },
-            { label: "DURATION", value: duration.label.replace(" Minute", " min").replace(" Minutes", " min").replace(" Hour", " hr") },
-            { label: "SESSIONS", value: sessions.toString() },
-            { label: "TOTAL P/L", value: `${totalPnl >= 0 ? "" : "-"}$${Math.abs(totalPnl).toFixed(2)}`, pnl: totalPnl },
-            { label: "WIN RATE", value: `${winRate}%` },
-          ].map(({ label, value, pnl }) => (
+            { label: "CURRENT BALANCE", value: `$${balance.toLocaleString("en-US", { minimumFractionDigits: 2 })}`, pnl: undefined },
+            { label: "TRADE AMOUNT", value: `$${parseFloat(tradeAmount || "0").toLocaleString("en-US")}`, pnl: undefined },
+            { label: "DURATION", value: duration.label.replace(" Minute", " min").replace(" Minutes", " min").replace(" Hour", " hr"), pnl: undefined },
+            { label: "SESSIONS", value: sessions.toString(), pnl: undefined },
+            { label: "TOTAL P/L", value: `${totalPnl >= 0 ? "+" : "-"}$${Math.abs(totalPnl).toFixed(2)}`, pnl: totalPnl },
+            { label: "WIN RATE", value: `${winRate}%`, winRate },
+          ].map(({ label, value, pnl, winRate: wr }) => (
             <div
               key={label}
               className="bg-card border border-primary/20 rounded-lg p-4"
               style={{ borderLeft: "3px solid hsl(var(--primary))" }}
             >
               <p className="text-xs font-bold uppercase tracking-widest text-muted-foreground mb-1">{label}</p>
-              <p className={`text-xl font-bold font-mono ${pnl !== undefined ? (pnl >= 0 ? "text-green-400" : "text-red-400") : "text-white"}`}>
+              <p className={`text-xl font-bold font-mono ${
+                pnl !== undefined
+                  ? pnl >= 0 ? "text-green-400" : "text-red-400"
+                  : wr !== undefined
+                    ? wr >= 50 ? "text-green-400" : wr > 0 ? "text-yellow-400" : "text-white"
+                    : "text-white"
+              }`}>
                 {value}
               </p>
             </div>
           ))}
         </div>
+
+        {/* Reset Stats */}
+        {totalTrades > 0 && (
+          <div className="flex justify-end">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={handleResetStats}
+              className="text-xs text-muted-foreground hover:text-destructive"
+            >
+              Reset Stats
+            </Button>
+          </div>
+        )}
 
         {/* Status + Timer */}
         <Card className="bg-card border border-primary/20">
