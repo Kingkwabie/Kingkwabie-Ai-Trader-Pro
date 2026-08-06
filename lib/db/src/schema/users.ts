@@ -1,4 +1,4 @@
-import { pgTable, serial, text, numeric, timestamp } from "drizzle-orm/pg-core";
+import { pgTable, serial, text, numeric, timestamp, boolean } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 
@@ -10,6 +10,9 @@ export const usersTable = pgTable("users", {
   balance: numeric("balance", { precision: 18, scale: 8 }).notNull().default("0"),
   binanceApiKey: text("binance_api_key"),
   binanceApiSecret: text("binance_api_secret"),
+  testnetMode: boolean("testnet_mode").notNull().default(false),
+  binanceTestnetApiKey: text("binance_testnet_api_key"),
+  binanceTestnetApiSecret: text("binance_testnet_api_secret"),
   replitId: text("replit_id").unique(),
   firstName: text("first_name"),
   lastName: text("last_name"),

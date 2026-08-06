@@ -1,11 +1,13 @@
 import { Router } from "express";
 import { z } from "zod";
 import { requireAuth } from "./auth.js";
+// Live Binance — unchanged
 import { placeMarketOrder, getAccountBalance } from "../lib/binance.js";
+// Testnet Binance — separate module
+import { placeTestnetMarketOrder, getTestnetSpotBalance } from "../lib/binance-testnet.js";
 import { db } from "@workspace/db";
 import { transactionsTable, botsTable, usersTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 const router = Router();
 
@@ -26,12 +28,48 @@ router.post("/order", requireAuth, async (req: any, res) => {
   const { symbol, side, quoteOrderQty, botId } = parsed.data;
 
   try {
-    const order = await placeMarketOrder(symbol, side, quoteOrderQty);
+    // Determine whether user has testnet mode active
+    const [userRow] = await db
+      .select({
+        testnetMode:             usersTable.testnetMode,
+        binanceTestnetApiKey:    usersTable.binanceTestnetApiKey,
+        binanceTestnetApiSecret: usersTable.binanceTestnetApiSecret,
+      })
+      .from(usersTable)
+      .where(eq(usersTable.id, req.userId))
+      .limit(1);
 
-    const executedValue = parseFloat(order.cummulativeQuoteQty);
+    const useTestnet = userRow?.testnetMode === true;
+
+    let order: {
+      orderId: number; symbol: string; side: string; status: string;
+      executedQty: string; cummulativeQuoteQty: string;
+      fills?: Array<{ price: string; qty: string; commission: string; commissionAsset: string }>;
+    };
+
+    if (useTestnet) {
+      // ── Testnet path ──────────────────────────────────────────────────────
+      if (!userRow?.binanceTestnetApiKey || !userRow?.binanceTestnetApiSecret) {
+        res.status(400).json({
+          error: "Testnet mode is active but no Testnet API keys are saved. Add your Testnet keys in Settings.",
+          code: "TESTNET_KEYS_MISSING",
+        });
+        return;
+      }
+      req.log.info({ symbol, side, env: "TESTNET" }, "Routing order to Binance Testnet");
+      order = await placeTestnetMarketOrder(
+        symbol, side, quoteOrderQty,
+        userRow.binanceTestnetApiKey,
+        userRow.binanceTestnetApiSecret
+      );
+    } else {
+      // ── Live path — identical to original implementation ──────────────────
+      req.log.info({ symbol, side, env: "LIVE" }, "Routing order to Binance Live");
+      order = await placeMarketOrder(symbol, side, quoteOrderQty);
+    }
+
+    const executedValue  = parseFloat(order.cummulativeQuoteQty);
     const executedQtyNum = parseFloat(order.executedQty);
-    // For SELL: profit = what we received minus what we spent buying
-    // For BUY: cost recorded as negative pnl (we're spending)
     const pnl = side === "SELL" ? executedValue - quoteOrderQty : -quoteOrderQty;
 
     await db.insert(transactionsTable).values({
@@ -43,20 +81,17 @@ router.post("/order", requireAuth, async (req: any, res) => {
       pnl: pnl.toString(),
       executedQty: executedQtyNum.toString(),
       status: "completed",
-      description: `${side} ${order.executedQty} ${symbol} @ market — Order #${order.orderId}`,
+      description: `[${useTestnet ? "TESTNET" : "LIVE"}] ${side} ${order.executedQty} ${symbol} @ market — Order #${order.orderId}`,
     });
 
     if (botId) {
       await db
         .update(botsTable)
-        .set({
-          trades: sql`trades + 1`,
-          profitLoss: sql`profit_loss + ${pnl.toString()}`,
-        })
+        .set({ trades: sql`trades + 1`, profitLoss: sql`profit_loss + ${pnl.toString()}` })
         .where(eq(botsTable.id, botId));
     }
 
-    req.log.info({ orderId: order.orderId, symbol, side, qty: order.executedQty }, "Order executed");
+    req.log.info({ orderId: order.orderId, symbol, side, env: useTestnet ? "TESTNET" : "LIVE" }, "Order executed");
     res.json({
       success: true,
       orderId: order.orderId,
@@ -66,6 +101,7 @@ router.post("/order", requireAuth, async (req: any, res) => {
       executedQty: order.executedQty,
       executedValue: order.cummulativeQuoteQty,
       fills: order.fills,
+      environment: useTestnet ? "testnet" : "live",
     });
   } catch (err: any) {
     const status = err?.response?.status;
@@ -79,25 +115,39 @@ router.post("/order", requireAuth, async (req: any, res) => {
       return;
     }
 
-    req.log.error(err, "Failed to place Binance order");
-    res.status(500).json({
-      error: binanceMsg ?? "Failed to execute order",
-      code: err?.response?.data?.code,
-    });
+    req.log.error(err, "Failed to place order");
+    res.status(500).json({ error: binanceMsg ?? "Failed to execute order", code: err?.response?.data?.code });
   }
 });
 
 router.get("/balance", requireAuth, async (req: any, res) => {
   try {
-    const balance = await getAccountBalance();
-    res.json({ usdtBalance: balance });
+    // Check testnet mode
+    const [userRow] = await db
+      .select({
+        testnetMode:             usersTable.testnetMode,
+        binanceTestnetApiKey:    usersTable.binanceTestnetApiKey,
+        binanceTestnetApiSecret: usersTable.binanceTestnetApiSecret,
+      })
+      .from(usersTable)
+      .where(eq(usersTable.id, req.userId))
+      .limit(1);
+
+    if (userRow?.testnetMode && userRow.binanceTestnetApiKey && userRow.binanceTestnetApiSecret) {
+      const balance = await getTestnetSpotBalance(
+        userRow.binanceTestnetApiKey,
+        userRow.binanceTestnetApiSecret
+      );
+      res.json({ usdtBalance: balance, environment: "testnet" });
+    } else {
+      // Live path — unchanged
+      const balance = await getAccountBalance();
+      res.json({ usdtBalance: balance, environment: "live" });
+    }
   } catch (err: any) {
     const status = err?.response?.status;
-    if (status === 451) {
-      res.status(503).json({ error: "Geo-restricted", code: "GEO_RESTRICTED" });
-      return;
-    }
-    req.log.error(err, "Failed to get Binance balance");
+    if (status === 451) { res.status(503).json({ error: "Geo-restricted", code: "GEO_RESTRICTED" }); return; }
+    req.log.error(err, "Failed to get balance");
     res.status(500).json({ error: "Failed to fetch balance" });
   }
 });
