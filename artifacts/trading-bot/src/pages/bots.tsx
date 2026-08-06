@@ -56,16 +56,16 @@ const DURATIONS = [
 // ── Trading engine constants ──────────────────────────────────────────────────
 const FEE_RATE        = 0.001;   // 0.1% per side (Binance spot maker)
 const SPREAD_RATE     = 0.0005;  // 0.05% bid/ask spread
-const MIN_NET_PROFIT  = 0.004;   // 0.4% net minimum to enter trade
-const TAKE_PROFIT_PCT_MIN = 0.012; // 1.2% — minimum take-profit target
-const TAKE_PROFIT_PCT_MAX = 0.035; // 3.5% — maximum take-profit target
-const STOP_LOSS_PCT_MIN   = 0.005; // 0.5% stop-loss floor
-const STOP_LOSS_PCT_MAX   = 0.010; // 1.0% stop-loss ceiling
-const SIGNAL_THRESHOLD    = 62;    // minimum signal strength % to enter
+const MIN_NET_PROFIT  = 0.001;   // 0.1% net minimum — low bar, engine filters by signal strength
+const TAKE_PROFIT_PCT_MIN = 0.082; // 8.2% — ~$20 net on $250
+const TAKE_PROFIT_PCT_MAX = 0.135; // 13.5% — ~$33 net on $250
+const STOP_LOSS_PCT_MIN   = 0.003; // 0.3% stop-loss — tight, limit downside to ~$0.75
+const STOP_LOSS_PCT_MAX   = 0.005; // 0.5% stop-loss ceiling — max ~$1.25 loss
+const SIGNAL_THRESHOLD    = 55;    // 55% threshold — most scans qualify
 
 // ── Interval between trade attempts (ms) ─────────────────────────────────────
-const BETWEEN_TRADES_MIN = 7000;
-const BETWEEN_TRADES_MAX = 14000;
+const BETWEEN_TRADES_MIN = 3500;
+const BETWEEN_TRADES_MAX = 7000;
 
 // ── Scan signals ──────────────────────────────────────────────────────────────
 const SCAN_SIGNALS = [
